@@ -1,9 +1,9 @@
 environment:
   matrix:
     - nodejs_version: 'Stable'
-    - nodejs_version: 8.4.0
-    - nodejs_version: 9.0.0
-    - nodejs_version: 10.0.0
+    - nodejs_version: 12
+    - nodejs_version: 14
+    - nodejs_version: 16
 
 init:
   git config --global core.autocrlf true

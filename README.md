@@ -1,5 +1,5 @@
 # adonis-extensions
-An addon/plugin package to provide core extensions for AdonisJS 4.x+
+An addon/plugin package to provide core extensions for AdonisJS 4.1
 
 [![NPM Version][npm-image]][npm-url]
 [![Build Status][travis-image]][travis-url]
@@ -30,7 +30,7 @@ An addon/plugin package to provide core extensions for AdonisJS 4.x+
  {{ toButton('Send', { className:'btn-primary btn', id:'submit' }) }} <!-- <button  id="submit" class="btn-primary btn">Send</button> -->
 
  {{ toImage('images/category-one.jpg', { alt: 'ahoy everyone' }) }} 
- <!-- <img src="http:127.0.0.1:3333/public/images/category-one.jpg" alt="ahoy everyone"> -->
+ <!-- <img src="/images/category-one.jpg" alt="ahoy everyone"> -->
 
  {{ toBigTextBox({ name:'tagline', className:'form-box' }, 'Just Say Hi!') }}
  <!-- <textarea class="form-box" name="tagline">Just Say Hi!</textarea> -->
@@ -39,14 +39,14 @@ An addon/plugin package to provide core extensions for AdonisJS 4.x+
  <!-- <input class="border form-input" name="description" type="text" placeholder="Enter Text..." value="Always opened"> -->
 
  {{ toComboBox({ name:'greetings' }, [{text:'Hello',value:'hello'}, {text:'World',value:'world',selected:true}]) }} 
- <!-- <select name="greeting"><option value="hello">Hello</option>
+ <!-- <select name="greetings"><option value="hello">Hello</option>
 <option value="world" selected="selected">World</option></select> -->
 
  {{ toFrame('https://www.example.com', { scrolling:'no' }) }}  
  <!-- <iframe src="https://www.example.com" scrolling="no"></iframe> -->
 
  {{ favIcon('images/favicon.ico') }} 
- <!-- <link rel="shortcut icon" href="http://127.0.0.1:3333/public/images.favicon.ico" type="image/x-icon">  -->
+ <!-- <link rel="shortcut icon" href="/images/favicon.ico" type="image/x-icon">  -->
  </div>
 
  <footer>
@@ -73,6 +73,10 @@ const Route = use('Route')
 
 ```
 
+>All values passed to the view helpers above are HTML-escaped.
+
+>Route parameters that don't match their `paramsMatch()` regex are rejected with a **404** (`E_ROUTE_MISMATCH`).
+
 >Use custom methods on the **request** and **response** object(s) of the **HttpContext** object in middlewares/controllers files
 
 ```js
@@ -80,61 +84,60 @@ const Route = use('Route')
 'use strict'
 
 class RouteNameAndRequestChecker {
+  async handle({ request, response }, next){
+    let isAjax = request.ajax()
+    // get the origin of the adonisjs server
+    let origin = request.origin()
+    // get the request fingerprint of the adonisjs server (unique per request)
+    let fingerprint = request.fingerprint()
 
-    async handle({ request, response }, next){
-	    let isAjax = request.ajax()
-      // get the origin of the adonisjs server
-      let origin = request.origin()
-      // get the request fingerprint of the adonisjs server (unique per request)
-      let fingerprint = request.fingerprint()
+    if (!origin.includes('.oaksearch.com.ng')
+        && request.currentRoute().isNamed('analytics.*')) { // 'analytics.stats' route will pass here
 
-      if (!origin.contains('.oaksearch.com.ng')
-            && request.currentRoute().isNamed('analytics.*')) { // 'analytics.stats' route will pass here
- 
-        // set multiple headers safely in one go.
-        response.setHeaders({
-          'X-App-Recall-Count': '1',
-          'X-Request-Fingerprint': fingerprint
+      // set multiple headers safely in one go.
+      response.setHeaders({
+        'X-App-Recall-Count': '1',
+        'X-Request-Fingerprint': fingerprint
+      })
+
+      const delay = function callback (time) {
+        return new Promise((resolve) => {
+          return setTimeout(resolve, time)
         })
-
-        const delay = function callback (time) {
-          return new Promise((resolve) => {
-            return setTimeout(resolve, time)
-          })
-        }
-
-        // Transform the response so that it is streamed (NodeJS streams)
-        /** @HINT: 
-                
-          setup HTTP (NodeJS streamed) response as chunked and HTTP "Content-Type: multipart/x-mixed-replace" 
-          using utf-8 encoding 
-        */
-        response.transform('utf8', { chunked: true, multipart: true })
-
-        if (isAjax) {
-          for (let count = 0; count < 5; count++) {
-            if (count === 4) {
-              // EOF sentinel to signal to the NodeJS stream
-              // to close and trigger and end to the response
-              // write-stream
-              response.sendToStream(null)
-              break;
-            }
-
-            // delay with a promise using `setTimeout()`
-            await delay(count * 1000)
-
-            // send data to the NodeJS stream (read-stream)
-            // first argument is the data you wish to send to the HTTP client
-            // second argument is the content-type of the multipart section for "Content-Type: multipart/x-mixed-replace"
-            response.sendToStream({ time: Date.now() }, 'application/json; charset=utf-8')
-          }
-          return;
-        }
       }
 
-      await next();
+      // Transform the response so that it is streamed (NodeJS streams)
+      /** @HINT: 
+              
+        setup HTTP (NodeJS streamed) response as chunked and HTTP "Content-Type: multipart/x-mixed-replace" 
+        using utf-8 encoding 
+      */
+      response.transform('utf8', { chunked: true, multipart: true })
+
+      if (isAjax) {
+        for (let count = 0; count < 5; count++) {
+          if (count === 4) {
+            // EOF sentinel to signal to the NodeJS stream
+            // to close and trigger and end to the response
+            // write-stream (same as calling `response.endStream()`)
+            response.sendToStream(null)
+            break;
+          }
+
+          // delay with a promise using `setTimeout()`
+          await delay(count * 1000)
+
+          // send data to the NodeJS stream (read-stream)
+          // first argument is the data you wish to send to the HTTP client
+          // second argument is the content-type of the multipart section for "Content-Type: multipart/x-mixed-replace"
+          response.sendToStream({ time: Date.now() }, 'application/json; charset=utf-8')
+        }
+        return;
+      }
     }
+
+    await next();
+  }
 }
 
 module.exports = RouteNameAndRequestChecker
@@ -148,15 +151,15 @@ MIT
 
 ```bash
 
-    npm i
+  npm i
 
 ```
 
 ```bash
 
-    npm run lint
+  npm run lint
     
-    npm run test
+  npm run test
 
 ```
 

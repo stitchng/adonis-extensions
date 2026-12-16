@@ -2,7 +2,7 @@
 
 Like any other provider, you need to register the provider inside `start/app.js` file.
 
-There are 5 separate providers: You'll have to add each of them to the _providers_ array depending on you needs
+There are 5 separate providers: You'll have to add each of them to the _providers_ array depending on your needs. This package requires **AdonisJS v4.1** (`@adonisjs/framework@^5.0.9`) and **NodeJS 12+**
 
 >NOTE: The **validation** provider should only be included when the `@adonisjs/validator` package is installed
 
@@ -28,7 +28,7 @@ const globalMiddleware = [
 
 ## Config
 
-The configuration for this package is saved inside `config/extension.js` file. Tweak it according to your preference. Also, you will need to update the `config/app.js` file to include a section for HTTP compression configuration. This section should go under the `http` sub key and be title `compression` as depicted below:
+The configuration for this package is saved inside `config/extension.js` file. Tweak it according to your preference. The `extraSecurityHeaders` are added to every response by the `Adonis/Middleware/UpdateViewData` global middleware (headers your app sets itself are never overridden). Also, you will need to update the `config/app.js` file to include a section for HTTP compression configuration. This section should go under the `http` sub key and be title `compression` as depicted below:
 
 >NOTE: To set HTTP (dynamic) compression for your AdonisJS server using this library, simply setup your `config/app.js` like so:
 
@@ -130,7 +130,7 @@ module.exports = {
     | response.send('Hello', { ignoreEtag: true })
     |
     */
-    etag: false
+    etag: false,
 
 
     /*
@@ -162,7 +162,11 @@ As it concerns **AdonisJS** 4, [NodeJS Streams](https://nodesource.com/blog/unde
 
 Below is how to get started using NodeJS streams:
 
->You have to include the `stream` named middleware (and optionally set AdonisJS middleware arguments: `stream: chunked, multipart`) to utilise **NodeJS Streams** on the route you wish to enable HTTP streaming and/or HTTP compression. The `chunkedResponse` config in _config/extensions.js_ is used only for app-level configurations while the middleware argument is used for route-level configurations.
+>You have to include the `stream` named middleware (and optionally set AdonisJS middleware arguments: `stream: chunked, multipart`) to utilise **NodeJS Streams** on the route you wish to enable HTTP streaming and/or HTTP compression. The `chunkedResponse` config in _config/extension.js_ is used only for app-level configurations while the middleware argument is used for route-level configurations.
+
+>The stream is closed automatically once the route handler (or controller method) resolves, so `await` any asynchronous work that sends data. You can also close it yourself with `response.sendToStream(null)` or `response.endStream()`. If the handler throws before anything was streamed, the AdonisJS exception handler sends its normal error response; if it throws mid-stream, the connection is aborted.
+
+>Compression (`app.http.compression`) is only applied when the client's `Accept-Encoding` header accepts the configured algorithm (`gzip` or `br`). The streamed text is encoded with the charset negotiated from the `Accept-Charset` header (utf-8 by default).
 
 ```js
 
@@ -171,7 +175,7 @@ const Route = use('Route')
 
 Route.get('/timestamp', function ({ response }) {
   response.sendToStream({ time: Date.now() }, 'application/json; charset=utf-8')
-}).middleware(['auth', 'stream: chunked, mutipart']).as('app.timestamping')
+}).middleware(['auth', 'stream: chunked, multipart']).as('app.timestamping')
 
 Route.post('/random', function ({ response }) {
   response.sendToStream(Math.random() * 12345)

@@ -1,75 +1,112 @@
 'use strict'
 
 const { ServiceProvider } = require('@adonisjs/fold')
-const url = require('url')
 const mhash3 = require('../src/libs/murmur-hash.3.js')
+
+const DEFAULT_CACHE_DIRECTIVES = ['no-store', 'max-age=0']
+
+/**
+ * Setup 'Cache-Control' response headers
+ * taking into consideration the request
+ *
+ * @HINT: AdonisJS (v4.1) invokes function-based named middlewares
+ * without a `this` binding, so this middleware must not rely on `this`.
+ *
+ * @param {Object} ctx
+ * @param {Function} next
+ * @param {Array} [directives]
+ *
+ * @return {undefined}
+ */
+async function cacheHeadersMiddleware (ctx, next, directives = []) {
+  await next()
+
+  const { request, response } = ctx
+
+  /* @NOTE: AdonisJS passes `[]` when no middleware arguments are given (e.g. 'cache.headers') */
+  const cacheDirectives = (Array.isArray(directives) ? directives : [])
+    .map((directive) => String(directive).trim())
+    .filter((directive) => directive.length > 0)
+
+  if (request.isMethodCacheable() || !response.isEmpty()) {
+    setDirectives(response, cacheDirectives.length ? cacheDirectives : DEFAULT_CACHE_DIRECTIVES)
+  }
+}
+
+/**
+ * Write the `Cache-Control` header if the response
+ * hasn't been sent yet.
+ *
+ * @param {Object} response
+ * @param {Array} directives
+ *
+ * @return {undefined}
+ */
+function setDirectives (response, directives) {
+  if (response.isPending) {
+    response.header('Cache-Control', directives.join(', '))
+  }
+}
+
+/**
+ * Converts a route name pattern (e.g. 'analytics.*') into an anchored regex
+ *
+ * @param {String} pattern
+ *
+ * @return {RegExp}
+ */
+function routeNamePatternToRegExp (pattern) {
+  const escaped = String(pattern)
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\\\*/g, '.*')
+
+  return new RegExp(`^${escaped}$`)
+}
 
 class RequestExtensionProvider extends ServiceProvider {
   /**
-   * Setup 'Cache-Control' response headers
-   * taking into consideration the request
-   *
-   * @param {Object} ctx
-   * @param {Function} next
-   * @param {Array} [-destructured-]
+   * Kept for backwards compatibility.
    *
    * @method cacheHeadersMiddleware
-   *
-   * @return {undefined}
    */
-  async cacheHeadersMiddleware (ctx, next, directives = ['no-store', 'max-age=0']) {
-    ctx.response.implicitEnd = false
-
-    await next()
-
-    if (ctx.request.isMethodCacheable() || !ctx.response.isEmpty()) {
-      let clientInstructions = ctx.request.header('Cache-Control')
-
-      if (typeof clientInstructions === 'string' &&
-          clientInstructions.length > 3 &&
-            clientInstructions.indexOf(',') + 1) {
-        clientInstructions = clientInstructions.split(',')
-      }
-
-      if (Array.isArray(directives)) {
-        this.setDirectives(ctx, directives)
-      }
-    }
-
-    ctx.response.implicitEnd = true
-  }
-
-  setDirectives (ctx, directives) {
-    if (ctx.response.isPending) {
-      ctx.response.header('Cache-Control', directives.join(','))
-    }
+  cacheHeadersMiddleware (ctx, next, directives) {
+    return cacheHeadersMiddleware(ctx, next, directives)
   }
 
   /**
- * Register namespaces to the IoC container
- *
- * @method register
- *
- * @return {void}
- */
+   * Kept for backwards compatibility.
+   *
+   * @method setDirectives
+   */
+  setDirectives (ctx, directives) {
+    return setDirectives(ctx.response, directives)
+  }
+
+  /**
+   * Register namespaces to the IoC container
+   *
+   * @method register
+   *
+   * @return {void}
+   */
   register () {
     // ....
   }
 
   /**
- * Attach context getter when all providers have
- * been registered
- *
- * @method boot
- *
- * @return {void}
- */
+   * Attach context getter when all providers have
+   * been registered
+   *
+   * @method boot
+   *
+   * @return {void}
+   */
   boot () {
     const Request = this.app.use('Adonis/Src/Request')
-    const Server = this.app.use('Server')
+    const Server = this.app.use('Adonis/Src/Server')
     const RouteManager = this.app.use('Adonis/Src/Route')
 
-    Server.registerNamed({ 'cache.headers': this.cacheHeadersMiddleware })
+    Server.registerNamed({ 'cache.headers': cacheHeadersMiddleware })
 
     Request.getter('currentTime', function () {
       return Date.now()
@@ -84,42 +121,28 @@ class RequestExtensionProvider extends ServiceProvider {
     })
 
     Request.macro('currentRoute', function () {
-      let urlParts = url.parse(this.url(), true)
-      let route = RouteManager.match(urlParts.pathname, this.method().toUpperCase(), urlParts.host)
+      /* @NOTE: AdonisJS `request.url()` already excludes the query string */
+      const route = RouteManager.match(this.url(), this.method().toUpperCase(), this.hostname())
 
-      let current = (route !== null ? route.route.toJSON() : { name: '', route: null, verbs: [], middleware: [], handler: null, domain: null })
+      const current = (route ? route.route.toJSON() : { name: '', route: null, verbs: [], middleware: [], handler: null, domain: null })
 
       current.isNamed = function (...patterns) {
-        let routeName = this.name
+        const routeName = this.name
 
         if (!routeName) {
           return false
         }
 
-        for (let i = 0; i < patterns.length; i++) {
-          let pattern = patterns[i]
-
-          if (pattern === this.name) {
-            return true
-          }
-
-          pattern = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-          pattern = pattern.replace(/\\\*/gm, '.*')
-
-          if ((new RegExp(pattern)).test(this.name)) {
-            return true
-          }
-        }
-
-        return false
+        return patterns.some((pattern) => {
+          return pattern === routeName || routeNamePatternToRegExp(pattern).test(routeName)
+        })
       }
 
       return current
     })
 
     Request.macro('isMethodCacheable', function () {
-      let method = this.method().toLowerCase()
+      const method = this.method().toLowerCase()
 
       return (method === 'get' || method === 'head')
     })
@@ -129,6 +152,10 @@ class RequestExtensionProvider extends ServiceProvider {
 
       const currentRoute = this.currentRoute()
       const method = this.method()
+
+      if (currentRoute.route === null) {
+        return null
+      }
 
       let cookies = this.cookies()
       let requestParams = this.isMethodCacheable() ? this.get() : this.all()
@@ -141,10 +168,6 @@ class RequestExtensionProvider extends ServiceProvider {
         cookies = {}
       }
 
-      if (currentRoute.route === null) {
-        return null
-      }
-
       const key = ([].concat(
         (unique === true ? [method] : currentRoute.verbs),
         [
@@ -155,42 +178,48 @@ class RequestExtensionProvider extends ServiceProvider {
           this.language(['en', 'fr', 'cn', 'dk', 'de', 'jp', 'ma', 'ru', 'ye']),
           Object.keys(cookies).join('|'),
           Object.keys(requestParams).join('|'),
-          Object.values(requestParams).reduce(
-            (str, bit) => {
-              const bitStr = typeof bit === 'object' ? JSON.stringify(bit) : bit
-              if (str !== '') {
-                return str + `|${bitStr}`
-              }
-
-              return str + `${bitStr}`
-            },
-            ''
-          ),
-          Object.values(cookies).join('|')
+          Object.values(requestParams).map(
+            (bit) => (typeof bit === 'object' ? JSON.stringify(bit) : String(bit))
+          ).join('|'),
+          Object.values(cookies).map(
+            (bit) => (typeof bit === 'object' ? JSON.stringify(bit) : String(bit))
+          ).join('|')
         ]
       ).filter(piece => Boolean(piece)).join('|'))
 
-      const hash = mhash3.hashString(key, Buffer.byteLength(key, 'utf8'), 150)
+      /* @HINT: `hashString()` walks UTF-16 code units, so it needs `key.length` (not the byte length) */
+      const hash = mhash3.hashString(key, key.length, 150)
 
-      return (Number(Math.abs(hash) % 262144263494052048758001).toString(16))
+      return (hash >>> 0).toString(16)
     })
 
     Request.macro('referer', function () {
-      return this.header('Referer')
+      return this.header('Referer') || this.header('Referrer')
     })
 
     Request.macro('port', function () {
-      let hasSSL = this.secure()
+      const defaultPort = this.secure() ? 443 : 80
+      const host = String(this.header('Host', '') || '')
+      const hostPortMatch = /:(\d+)$/.exec(host)
+      let port = null
 
-      if (hasSSL) {
-        return '' // port: 443
+      if (hostPortMatch) {
+        port = Number(hostPortMatch[1])
+      } else if (!host) {
+        /* @NOTE: no `Host` header; fall back to the (server-side) local port of the socket */
+        const socket = this.request.socket || this.request.connection || {}
+        port = socket.localPort || null
       }
 
-      return this.request.socket.localPort || this.request.socket.remotePort
+      if (!port || port === defaultPort) {
+        return ''
+      }
+
+      return String(port)
     })
 
     Request.macro('origin', function () {
-      let port = this.port()
+      const port = this.port()
 
       return `${this.protocol()}://${this.hostname()}${port !== '' ? ':' + port : ''}`
     })
@@ -204,5 +233,7 @@ class RequestExtensionProvider extends ServiceProvider {
     })
   }
 }
+
+RequestExtensionProvider.cacheHeadersMiddleware = cacheHeadersMiddleware
 
 module.exports = RequestExtensionProvider

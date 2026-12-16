@@ -3,155 +3,102 @@
 /*
  * adonis-extensions
  *
- * (c) Harminder Virk <virk@adonisjs.com>
- *
  * For the full copyright and license information, please view the LICENSE
  * file that was distributed with this source code.
 */
 
 const test = require('japa')
+const { ioc, reset, listen, request, close } = require('./helpers/app.js')
 const { Config } = require('@adonisjs/sink')
-const { ioc } = require('@adonisjs/fold')
-const RequestExtensionProvider = require('../providers/RequestExtensionProvider.js')
-const ResponseExtensionProvider = require('../providers/ResponseExtensionProvider.js')
-const ViewExtensionProvider = require('../providers/ViewExtensionProvider.js')
-const UpdateDataMiddleware = require('../src/Middleware/UpdateViewData.js')
+const UpdateViewData = require('../src/Middleware/UpdateViewData.js')
 
 test.group('AdonisJS Extensions [Middleware] Test(s)', (group) => {
-  group.before(() => {
-    ioc.singleton('Adonis/Src/Config', () => {
-      let config = new Config()
-      config.set('app.http.etag', false)
-      config.set('app.http.compression.algo', 'gzip')
-      config.set('app.http.compression.enabled', true)
-      config.set('extension.chunkedResponse', false)
-      config.set('extension.minifyHTML', false)
-      config.set('extension.extraSecurityHeaders', {})
-      return config
-    })
+  let server = null
 
-    ioc.singleton('Server', () => {
-      return {
-        middlewares: {
-          named: {},
-          global: []
-        },
-        registerNamed: function (registrants = {}) {
-          for (let registerName in registrants) {
-            if (registrants.hasOwnProperty(registerName)) {
-              this.middlewares.named[registerName] = registrants[registerName]
-            }
-          }
-        },
-        registerGlobal: function (registrants = []) {
-          this.middlewares.global.push.apply(
-            this.middlewares.global,
-            registrants
-          )
-        }
-      }
-    })
-
-    ioc.singleton('Adonis/Src/Request', () => {
-      let Request = require('./setup/Request.js')
-      return Request
-    })
-
-    ioc.singleton('Adonis/Src/Response', () => {
-      let Response = require('./setup/Response.js')
-      return Response
-    })
-
-    ioc.singleton('Adonis/Src/View', () => {
-      let View = require('./setup/View.js')
-      return View
-    })
-
-    ioc.singleton('Adonis/Src/Route', () => {
-      let RouteManager = require('./setup/RouteManager.js')
-      return RouteManager
-    })
-
-    ioc.singleton('Adonis/Src/HttpContext', () => {
-      return {}
-    })
+  group.beforeEach(async () => {
+    reset()
+    server = await listen()
   })
 
-  test('all middlewares should work as expected', async (assert) => {
-    const context = ioc.use('Adonis/Src/HttpContext')
+  group.afterEach(async () => {
+    await close(server)
+  })
 
-    let responseExtensionProvider = new ResponseExtensionProvider(ioc)
-    responseExtensionProvider.boot()
+  test('UpdateViewData is bound in the IoC container', async (assert) => {
+    assert.instanceOf(ioc.use('Adonis/Middleware/UpdateViewData'), UpdateViewData)
+  })
 
-    let requestExtensionProvider = new RequestExtensionProvider(ioc)
-    requestExtensionProvider.boot()
-
-    let viewExtensionProvider = new ViewExtensionProvider(ioc)
-    viewExtensionProvider.boot()
-
-    let Request = ioc.use('Adonis/Src/Request')
-    let Response = ioc.use('Adonis/Src/Response')
-    let Config = ioc.use('Adonis/Src/Config')
-    let View = ioc.use('Adonis/Src/View')
-
-    context.request = new Request({
-      'Connection': 'close',
-      'Accept': 'text/html',
-      'Cache-Control': 'no-cache, proxy-revalidate'
-    })
-    context.view = new View({})
-
-    const middleware = new UpdateDataMiddleware(Config)
-
-    middleware
-      .handle(context, async function () {
-        return true
-      })
-      .then(() => {
-        assert.isFalse(middleware.minifyHtml)
-        assert.equal(context.view.engine.resolve('full_year'), 2019)
-        assert.equal(context.view.engine.resolve('origin'), 'http://127.0.0.1:8080')
-      })
-
-    requestExtensionProvider.cacheHeadersMiddleware(context, async function () {
-      return true
-    }).then(() => {
-      assert.equal(
-        context.response.header('Cache-Control', ''),
-        'no-cache, proxy-revalidate'
-      )
+  test('UpdateViewData shares origin & full_year with views and sets extra security headers', async (assert) => {
+    ioc.use('Server').registerGlobal(['Adonis/Middleware/UpdateViewData'])
+    ioc.use('Route').get('/page', ({ view, response }) => {
+      response.header('Referrer-Policy', 'no-referrer')
+      return view.renderString('{{ origin }}|{{ full_year }}')
     })
 
-    context.request = new Request({ 'Date': (new Date()).toISOString(), 'Accept': 'application/json' })
-    context.response = new Response(Config, 200, '{"time": 168940085638 }')
-    context.response.adonisRequest = context.request
-    context.response.adonisRequest.request = context.response.request
-    context.response.adonisRequest.response = context.response.response
-
-    responseExtensionProvider.streamResponseBodyMiddleware(context, async function () {
-      return true
-    }, ['multipart']).then(() => {
-      assert.isTrue(
-        context.response.header('Content-Type', '')
-          .includes('multipart/x-mixed-replace; boundary="')
-      )
-      assert.equal(
-        context.response.header('Content-Encoding', ''),
-        'gzip'
-      )
+    ioc.use('Adonis/Src/Config').set('extension.extraSecurityHeaders', {
+      'Referrer-Policy': 'origin-when-cross-origin',
+      'X-Content-Type-Options': 'nosniff'
     })
 
-    responseExtensionProvider.streamResponseBodyMiddleware(context, async function () {
-      return true
-    }, ['chunked']).then(() => {
-      assert.isFalse(
-        context.response.header('Content-Type', '')
-          .includes('multipart/x-mixed-replace; boundary="')
-      )
-      assert.equal(
-        context.response.header('Transfer-Encoding', ''),
-        'gzip, chunked'
-      )
-    })
+    const { port } = server.address()
+    const res = await request(server, { path: '/page', headers: { Host: `localhost:${port}` } })
+
+    assert.equal(res.status, 200)
+    assert.equal(res.body.toString().trim(), `http://localhost:${port}|${new Date().getFullYear()}`)
+    assert.equal(res.headers['x-content-type-options'], 'nosniff')
+    /* @NOTE: headers set by the app win */
+    assert.equal(res.headers['referrer-policy'], 'no-referrer')
+  })
+
+  test('UpdateViewData works when no view is bound to the context', async (assert) => {
+    const middleware = new UpdateViewData(new Config())
+    let called = false
+
+    await middleware.handle({ request: {}, response: null, view: undefined }, async () => { called = true })
+
+    assert.isTrue(called)
+    assert.isFalse(middleware.minifyHtml)
+    assert.deepEqual(middleware.extraSecurityHeaders, {})
+  })
+
+  test('cache.headers uses the route directives', async (assert) => {
+    ioc.use('Route')
+      .get('/asset', () => 'body')
+      .middleware(['cache.headers:private,must-revalidate,max-age=6800'])
+
+    const res = await request(server, { path: '/asset' })
+
+    assert.equal(res.status, 200)
+    assert.equal(res.headers['cache-control'], 'private, must-revalidate, max-age=6800')
+  })
+
+  test('cache.headers falls back to "no-store, max-age=0" without directives', async (assert) => {
+    ioc.use('Route').get('/fresh', () => 'body').middleware('cache.headers')
+
+    const res = await request(server, { path: '/fresh' })
+
+    assert.equal(res.headers['cache-control'], 'no-store, max-age=0')
+  })
+
+  test('cache.headers skips non-cacheable requests with empty responses', async (assert) => {
+    ioc.use('Route').post('/ping', ({ response }) => {
+      response.status(204).send('')
+    }).middleware('cache.headers:public,max-age=60')
+
+    const res = await request(server, { method: 'POST', path: '/ping' })
+
+    assert.equal(res.status, 204)
+    assert.isUndefined(res.headers['cache-control'])
+  })
+
+  test('cache.headers still lets errors reach the exception handler', async (assert) => {
+    ioc.use('Route').get('/oops', () => {
+      throw new Error('oops')
+    }).middleware('cache.headers')
+
+    const res = await request(server, { path: '/oops' })
+
+    assert.equal(res.status, 500)
+    assert.include(res.body.toString(), 'oops')
   })
 })

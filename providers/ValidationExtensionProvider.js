@@ -3,191 +3,242 @@
 const { ServiceProvider } = require('@adonisjs/fold')
 
 const fromPairs = (pairs = []) => {
-  let index = -1
-  const length = pairs == null ? 0 : pairs.length
-  let result = {}
+  const result = {}
 
-  while (++index < length) {
-    const pair = pairs[index]
+  for (const pair of (pairs || [])) {
     result[pair[0]] = pair[1]
   }
 
   return result
 }
 
-class ValidationExtensionProvider extends ServiceProvider {
 /**
- * Register namespaces to the IoC container
+ * `required` rule should take care of empty values,
+ * so all custom rules skip them.
  *
- * @method register
+ * @param {Mixed} value
  *
- * @return {void}
+ * @return {Boolean}
  */
+const isEmptyValue = (value) => (value === undefined || value === null || value === '')
+
+/**
+ * Returns the length of strings, arrays & numbers (as digit count)
+ * or `null` for values without a meaningful length.
+ *
+ * @HINT: never use the `in` operator here: `'length' in 5` throws a `TypeError`
+ *
+ * @param {Mixed} value
+ *
+ * @return {Number|null}
+ */
+const lengthOf = (value) => {
+  if (typeof value === 'string' || Array.isArray(value)) {
+    return value.length
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value).length
+  }
+
+  return null
+}
+
+const typeMatches = (value, type) => {
+  switch (type) {
+    case 'null':
+      return value === null
+    case 'array':
+      return Array.isArray(value)
+    case 'object':
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+    case 'any':
+    case '*':
+      return true
+    default:
+      /* eslint-disable-next-line valid-typeof */
+      return typeof value === type
+  }
+}
+
+const digitStringValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+
+  if (isEmptyValue(value)) {
+    return
+  }
+
+  if (!/^\d+$/.test(String(value))) {
+    throw message
+  }
+}
+
+const minValueValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+
+  if (isEmptyValue(value)) {
+    return
+  }
+
+  const numericValue = Number(value)
+
+  if (Number.isNaN(numericValue) || numericValue < Number(args[0])) {
+    throw message
+  }
+}
+
+const maxValueValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+
+  if (isEmptyValue(value)) {
+    return
+  }
+
+  const numericValue = Number(value)
+
+  if (Number.isNaN(numericValue) || numericValue > Number(args[0])) {
+    throw message
+  }
+}
+
+const hasLengthValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+  const length = lengthOf(value)
+
+  if (isEmptyValue(value) || length === null) {
+    return
+  }
+
+  if (length !== Number(args[0])) {
+    throw message
+  }
+}
+
+const minLengthValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+  const length = lengthOf(value)
+
+  if (isEmptyValue(value) || length === null) {
+    return
+  }
+
+  if (length < Number(args[0])) {
+    throw message
+  }
+}
+
+const maxLengthValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+  const length = lengthOf(value)
+
+  if (isEmptyValue(value) || length === null) {
+    return
+  }
+
+  if (length > Number(args[0])) {
+    throw message
+  }
+}
+
+const belowValidator = async (data, field, message, args, get) => {
+  const value = get(data, field)
+
+  if (isEmptyValue(value) || Number.isNaN(Number(value))) {
+    return
+  }
+
+  if (Number(value) >= Number(args[0])) {
+    throw message
+  }
+}
+
+/**
+ * e.g. 'keys:name=string,age=number,tags=array'
+ */
+const keysValidator = async (data, field, message, args, get) => {
+  let value = get(data, field)
+
+  if (isEmptyValue(value)) {
+    return
+  }
+
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch (_) {
+      throw message
+    }
+  }
+
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw message
+  }
+
+  const propsAndTypesMap = fromPairs(
+    (args || []).map(propAndType => String(propAndType).trim().split('=').map((piece) => piece.trim()))
+  )
+  const props = Object.keys(propsAndTypesMap)
+  const propsWithIssues = []
+
+  for (const prop of props) {
+    if (!Object.prototype.hasOwnProperty.call(value, prop)) {
+      propsWithIssues.push(prop)
+    }
+  }
+
+  for (const prop of Object.keys(value)) {
+    if (!props.includes(prop) || !typeMatches(value[prop], propsAndTypesMap[prop])) {
+      propsWithIssues.push(prop)
+    }
+  }
+
+  if (propsWithIssues.length > 0) {
+    /* @NOTE: indicative expects custom rules to throw the (string) message, not an `Error` */
+    const failureMessage = `fields: (${String(propsWithIssues)}) are missing or have incorrect type in request payload data; ${message}`
+    throw failureMessage
+  }
+}
+
+/**
+ * Field is required, except when `whenField` equals `expectedWhenValue`
+ *
+ * e.g. 'notRequiredWhen:payment_method,cash'
+ */
+const notRequiredWhenValidator = async (data, field, message, args, get) => {
+  const [ whenField, expectedWhenValue ] = args
+  const whenValue = get(data, whenField)
+
+  if (!isEmptyValue(whenValue) && String(whenValue) === String(expectedWhenValue)) {
+    return
+  }
+
+  if (isEmptyValue(get(data, field))) {
+    throw message
+  }
+}
+
+class ValidationExtensionProvider extends ServiceProvider {
+  /**
+   * Register namespaces to the IoC container
+   *
+   * @method register
+   *
+   * @return {void}
+   */
   register () {
-    ;//
+    // ....
   }
 
   /**
- * Attach context getter when all providers have
- * been registered
- *
- * @method boot
- *
- * @return {void}
- */
+   * Attach context getter when all providers have
+   * been registered
+   *
+   * @method boot
+   *
+   * @return {void}
+   */
   boot () {
     const Validator = this.app.use('Adonis/Addons/Validator')
-
-    const digitStringValidator = async (data, field, message, args, get) => {
-      const value = get(data, field)
-
-      if (!value) {
-        /**
-         * skip validation if value is not defined. `required` rule
-         * should take care of it.
-         */
-        return
-      }
-
-      if (!/^(?:[\d]+)$/.test(value)) {
-        throw message
-      }
-    }
-
-    const minValueValidator = async (data, field, message, args, get) => {
-      const fieldValue = get(data, field)
-      if (parseInt(fieldValue) < parseInt(args[0])) {
-        throw message
-      }
-    }
-
-    const maxValueValidator = async (data, field, message, args, get) => {
-      const fieldValue = get(data, field)
-      if (parseInt(fieldValue) > parseInt(args[0])) {
-        throw message
-      }
-    }
-
-    const hasLengthValidator = async (data, field, message, args, get) => {
-      const value = get(data, field)
-
-      if (!value ||
-             !('length' in value)) {
-        /**
-         * skip validation if value is not defined. `required` rule
-         * should take care of it.
-         */
-        return
-      }
-
-      if (value.length !== Number(args[0])) {
-        throw message
-      }
-    }
-
-    const minLengthValidator = async (data, field, message, args, get) => {
-      const value = get(data, field)
-
-      if (!value ||
-             !('length' in value)) {
-        return true
-      }
-
-      if (value.length < Number(args[0])) {
-        throw message
-      }
-    }
-
-    const maxLengthValidator = async (data, field, message, args, get) => {
-      const value = get(data, field)
-
-      if (!value ||
-             !('length' in value)) {
-        /**
-         * skip validation if value is not defined. `required` rule
-         * should take care of it.
-         */
-        return true
-      }
-
-      if (value.length > Number(args[0])) {
-        throw message
-      }
-    }
-
-    const belowValidator = async (data, field, message, args, get) => {
-      const value = get(data, field)
-
-      if (!value ||
-             Number.isNaN(Number(value))) {
-        /**
-         * skip validation if value is not defined. `required` rule
-         * should take care of it.
-         */
-        return
-      }
-
-      if (Number(value) >= Number(args[0])) {
-        throw message
-      }
-    }
-
-    const keysValidator = async (data, field, message, args, get) => {
-      let value = get(data, field)
-      if (!value) {
-        /**
-         * skip validation if value is not defined. `required` rule
-         * should take care of it.
-         */
-        return true
-      }
-
-      const propsAndTypes = args || []
-      const propsWithIssues = []
-      const propsAndTypesMap = fromPairs(propsAndTypes.map(propAndType => propAndType.trim().split('=')))
-      const props = Object.keys(propsAndTypesMap)
-
-      value = typeof value === 'string' ? JSON.parse(value) : value
-      if (!(value instanceof Object)) {
-        throw new Error(`request payload data with "${field}" property is not of type object`)
-      }
-
-      for (let prop in value) {
-        let propValue = value[prop]
-        const valueType = (prop in propsAndTypesMap) ? propsAndTypesMap[prop] : ''
-        propValue = propValue === null ? 'null' : propValue
-        /* eslint-disable-next-line valid-typeof */
-        const isValidType = valueType === 'object' ? (propValue instanceof Object) : (typeof (propValue) === valueType)
-
-        if (value.hasOwnProperty(prop)) {
-          if (!props.includes(prop) || !isValidType) {
-            propsWithIssues.push(prop)
-          }
-        }
-      }
-
-      if (propsWithIssues.length > 0) {
-        throw new Error(
-          `fields: (${String(propsWithIssues)}) are missing or have incorrect type in request payload data; ${message}`
-        )
-      }
-    }
-
-    const notRequiredWhenValidator = async (data, field, message, args, get) => {
-      const [ whenField, expectedWhenValue ] = args
-      const whenValue = get(data, whenField)
-      const value = get(data, field)
-
-      if (!whenValue || String(whenValue) !== String(expectedWhenValue)) {
-        /**
-         * skip validation if value is not defined. `required` rule
-         * should take care of it.
-         */
-        if (!value) {
-
-        }
-      }
-    }
 
     Validator.extend('digitString', digitStringValidator)
     Validator.extend('minValue', minValueValidator)

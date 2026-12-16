@@ -1,7 +1,26 @@
 <a name="0.0.12"></a>
-# 0.0.12 (2024-10-25)
+# 0.0.12 (2026-12-16)
 
 ### Bug Fixes
+- {Fix} `response.sendToStream()` was an arrow function, so `this` was never the response (it always threw)
+- {Fix} `gzip` & `br` compression streams were swapped, and the body was compressed even when the client didn't accept the encoding
+- {Fix} chunked responses were framed by hand on top of NodeJS's own chunked encoding (corrupting the body)
+- {Fix} `multipart/x-mixed-replace` parts were missing their trailing CRLF and closing boundary; multipart now works without `chunked`
+- {Fix} streamed strings, numbers & `Buffer`s crashed (`Buffer.from(null)`), objects were sent as `[object Object]` and unsupported charsets threw `Unknown encoding`
+- {Fix} streams are now closed when the route handler resolves (or via `response.sendToStream(null)` / `response.endStream()`); errors before streaming fall back to the AdonisJS exception handler
+- {Fix} removed the whitespace "keep-alive" chunk that corrupted JSON & multipart streams
+- {Fix} `stream`, `cache.headers` & `paramsMatch` named middleware arguments are now trimmed (e.g. `'stream: chunked, multipart'`)
+- {Fix} `cache.headers` crashed (AdonisJS calls function middleware without `this`) and ignored its default directives
+- {Fix} `request.port()` returned the client's (remote) port; it now uses the `Host` header
+- {Fix} `request.currentRoute()` didn't pass the hostname (domain routes never matched) and `isNamed()` patterns weren't anchored
+- {Fix} `request.fingerprint()` hashed past the end of non-ASCII keys
+- {Fix} `Route.paramsMatch()` stripped every `/` and the flags (e.g. `i`) from regexes and mutated the matchers object
+- {Update} `RouteMisMatchException` now responds with `404` instead of `500`
+- {Fix} validation rules: `hasLength`/`minLength`/`maxLength` threw a `TypeError` on numbers, `minValue`/`maxValue` truncated decimals, `keys` threw `Error`s (not messages) and didn't detect missing keys, `notRequiredWhen` did nothing
+- {Fix} view helpers now HTML-escape all values (XSS), `toTextBox()` applies its `autocomplete` default, `toButton()` treats `disabled` as a boolean attribute and `end()` no longer mutates the array
+- {Fix} `UpdateViewData` middleware now applies `extraSecurityHeaders` and works without a view; `Clear-Site-Data` was removed from the default config (it wipes cookies on every response)
+- {Chore} added missing `node-req` dependency, removed unused `debug`, `destroy` & `on-finished` dependencies and the non-existent `main` entry
+- {Chore} tests now run against the real AdonisJS v4.1 Request, Response, Route, Server, View & Validator
 - {Fix} Fixed import error for `const EventListener = require('events')`
 
 <a name="0.0.11"></a>
