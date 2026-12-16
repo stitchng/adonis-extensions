@@ -53,7 +53,7 @@
     "@adonisjs/fold": "^4.0.9",
     "@adonisjs/framework": "^5.0.13",
     "@adonisjs/sink": "^1.0.6",
-    "@adonisjs/validator": "^5.1.0",
+    "@adonisjs/validator": "^13.0.2",
     "japa": "^2.0.5",
     "japa-cli": "^1.0.1",
     "nyc": "^13.0.1",
