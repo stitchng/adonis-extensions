@@ -57,7 +57,7 @@
     "japa": "^2.0.5",
     "japa-cli": "^1.0.1",
     "nyc": "^13.0.1",
-    "semver": "^5.5.0",
+    "semver": "^7.8.6",
     "standard": "^12.0.1"
   },
   "repository": {
